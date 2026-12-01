@@ -1,0 +1,16 @@
+name: personal-network-shield
+services:
+  console:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - console-state:/var/lib/shield
+    env_file:
+      - path: .env
+        required: false
+volumes:
+  console-state: {}

@@ -1,6 +1,6 @@
 # Personal Network Shield
 
-A local administrator console for company-owned Windows laptops. Set the employee's work websites, assign a device to an access group, publish private resource grants, and maintain organization DNS block rules. The dashboard, policy compiler, Windows profile generator and service integrations live in this repository. Headscale supplies the private network, AdGuard Home supplies DNS filtering, and Microsoft Intune delivers the Windows controls.
+A private administrator console for company devices and workloads. Assign access groups, publish private resource grants and maintain organization DNS block rules across physical machines, virtual machines and AWS EC2. Headscale supplies the private network, AdGuard Home supplies DNS filtering, and the dashboard generates the appropriate enrollment and management files for each platform.
 
 ## Open the dashboard
 
@@ -13,9 +13,30 @@ node --env-file-if-exists=.env server.mjs
 The console binds to `127.0.0.1:4387`. The one-time link expires after five minutes. Browser sessions expire after eight hours or on server restart. Use an admin-only computer and restrict the project folder and any credential files to IT. Anyone who can execute code as that OS user can administer this local console. Keep its port on loopback. SQLite stores policy revisions, service publication records and the local change log in `.state/`. Back up this directory with the console stopped. The latest 100 events appear in the UI.
 
 1. Under **Private resources**, add the name, hostname and TCP port of a work service. Under **Access groups**, grant that resource to a group.
-2. Under **Device profiles**, create an entry using the company laptop's BIOS serial, employee's Entra sign-in, and group. Enter exact work hostnames, one per line. The first is the kiosk home page. Include the work application's required sign-in hosts. The generated kiosk permits HTTPS on port 443.
+2. Under **Device profiles**, choose the operating system or container runtime, hosting environment and access group. For a Windows workstation, enter the BIOS serial, employee Entra sign-in and work hostnames. The first host is the kiosk home page. Mac and Linux profiles can optionally include a Chrome allowlist. Include sign-in hosts needed by the work application.
 3. Under **DNS filtering**, enter any additional advertising or tracking domains to block. Enable a maintained DNS filter subscription on the resolver for general ad blocking.
 4. Review **Deployments**. Export files locally or publish to individually configured services. Saving a policy changes the database. Publishing sends one revision to one service and reads the result back. Check enforcement separately on the laptop. A partial or timed-out publish can be retried with the desired revision.
+
+## Platform options
+
+Every enabled device has a downloadable enrollment guide in **Deployments**. It includes its controller URL, unique device tag, and steps for its platform and hosting environment. Publishing private access applies the group grants. Each enrolled client must also accept organization DNS to use the deployed resolver. Profiles created with the original dashboard open as Windows workstations.
+
+| Platform | Device-specific export or action |
+| --- | --- |
+| Windows workstation | Intune or PowerShell work profile for the named employee, plus a private access enrollment guide |
+| Windows Server | Windows client enrollment and unattended-mode instructions |
+| macOS | Client enrollment and an optional Chrome managed-preferences plist for the MDM preference domain `com.google.Chrome` |
+| Linux | Client enrollment and an optional Chrome managed policy JSON for `/etc/opt/chrome/policies/managed/` |
+| Docker container | Compose file with a Tailscale sidecar, persistent identity volume, file-mounted enrollment secret and SOCKS5 proxy for the workload |
+| iOS / iPadOS and Android | Mobile enrollment guide using the custom controller and an administrator-verified device tag |
+
+**Virtual machines and AWS EC2** are hosting choices. Select the actual guest OS, or Docker for an individual containerized workload. Join each instance after provisioning. A rebuilt guest needs a fresh identity. A Chrome allowlist covers managed Chrome. Whole-device application restrictions on macOS, Linux and mobile require the appropriate OS management system. The Docker export covers applications configured to use its SOCKS5 proxy with remote DNS. [Client configuration](https://tailscale.com/docs/how-to/set-up-custom-coordination-server) · [Container parameters](https://tailscale.com/docs/features/containers/docker/docker-params) · [Chrome URL allowlist](https://chromeenterprise.google/policies/url-allowlist/)
+
+### Run the console on a VM or EC2
+
+The Node.js launch command works on Windows, macOS and Linux. For Docker on a Linux host, run `docker compose up -d --build` at the repository root with Compose 2.24 or later. The console runs as the image's unprivileged node user, stores SQLite in a named volume and listens on the host loopback interface. Use `docker compose exec console node server.mjs login` to generate a sign-in link.
+
+For a remote Linux VM or EC2 host, forward local port 4387 through your existing SSH or Systems Manager connection and open the one-time link on your admin computer. For example, use `ssh -N -L 127.0.0.1:4387:127.0.0.1:4387 admin@your-host`. Keep port 4387 closed in the security group. The client and controller require separate setup. Creating a device profile does not provision a cloud machine.
 
 ## Private access and DNS
 

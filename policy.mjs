@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { platforms, platformOf } from './platforms.mjs';
 
 export const blank = () => ({ devices: [], groups: [], resources: [], blocked: [] });
 const must = (value, message) => {
@@ -32,11 +33,22 @@ export function validate(p) {
     list(p[type], type);
     const seen = new Set();
     for (const row of p[type]) {
-      const fields = {
+      let fields = {
         resources: ['host', 'port'],
         groups: ['resources'],
         devices: ['serial', 'account', 'group', 'enabled', 'sites'],
       }[type];
+      if (type === 'devices' && Object.hasOwn(row, 'platform')) {
+        must(
+          typeof row.platform === 'string' && Object.hasOwn(platforms, row.platform),
+          'Unknown platform',
+        );
+        const spec = platforms[row.platform];
+        must(spec.hosts.includes(row.environment), 'Unsupported hosting environment');
+        fields = ['platform', 'environment', 'group', 'enabled'];
+        if (spec.profile === 'kiosk') fields.push('serial', 'account', 'sites');
+        if (spec.profile === 'chrome') fields.push('sites');
+      }
       keys(row, ['id', 'name', ...fields]);
       must(
         idPattern.test(row.id) && typeof row.id === 'string' && !seen.has(row.id),
@@ -64,24 +76,28 @@ export function validate(p) {
   must(p.blocked.every(hostname), 'DNS rules must be fully qualified lowercase domains');
   for (const d of p.devices) {
     must(
-      typeof d.serial === 'string' && /^[A-Z0-9][A-Z0-9-]{3,39}$/.test(d.serial),
-      'Enter the uppercase BIOS serial number',
-    );
-    must(
       typeof d.enabled === 'boolean' && p.groups.some((g) => g.id === d.group),
       'Device needs a valid group and state',
     );
-    must(
-      typeof d.account === 'string' &&
-        /^[a-z0-9._+-]+@/i.test(d.account) &&
-        hostname(d.account.split('@')[1]) &&
-        d.account.split('@').length === 2,
-      'Enter a valid Entra user principal name',
-    );
+    const profile = platforms[platformOf(d)].profile;
+    if (profile === 'kiosk') {
+      must(
+        typeof d.serial === 'string' && /^[A-Z0-9][A-Z0-9-]{3,39}$/.test(d.serial),
+        'Enter the uppercase BIOS serial number',
+      );
+      must(
+        typeof d.account === 'string' &&
+          /^[a-z0-9._+-]+@/i.test(d.account) &&
+          hostname(d.account.split('@')[1]) &&
+          d.account.split('@').length === 2,
+        'Enter a valid Entra user principal name',
+      );
+    }
+    if (profile !== 'chrome' && profile !== 'kiosk') continue;
     list(d.sites, 'work websites');
     must(
-      d.sites.length > 0 && d.sites.every(hostname),
-      'Enter at least one exact HTTPS hostname for the kiosk',
+      (profile !== 'kiosk' || d.sites.length > 0) && d.sites.every(hostname),
+      'Enter exact HTTPS hostnames. A Windows kiosk requires a home page.',
     );
     must(
       !d.sites.some((s) => p.blocked.some((b) => s === b || s.endsWith('.' + b))),
@@ -89,7 +105,7 @@ export function validate(p) {
     );
   }
   list(
-    p.devices.map((d) => d.serial),
+    p.devices.filter((d) => platformOf(d) === 'windows').map((d) => d.serial),
     'hardware serials',
   );
   return p;
@@ -115,6 +131,7 @@ export const dnsRules = (p) => validate(p).blocked.map((h) => '||' + h + '^');
 export function windowsProfile(p, id) {
   const d = validate(p).devices.find((row) => row.id === id);
   must(d && d.enabled, 'An enabled device is required');
+  must(platformOf(d) === 'windows', 'Windows workstation profile required');
   const guid = '{028E9565-6519-44FB-AB4A-39DBBAF1B532}';
   const xml =
     '<?xml version="1.0" encoding="utf-8"?>\n' +

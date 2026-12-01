@@ -109,8 +109,8 @@ function overview() {
   return (
     '<section class="hero"><div><h2>Access policy</h2><p>' +
     (p.devices.length
-      ? 'Manage the paths from employee laptops to approved work resources.'
-      : 'Start with a private resource and access group, then assign a laptop.') +
+      ? 'Manage access from devices and workloads to approved resources.'
+      : 'Start with a private resource and access group, then assign a device.') +
     '</p></div><div class="path" aria-hidden="true"><span class="node">▣</span><i></i><span class="node middle">◈</span><i></i><span class="node">⬡</span></div></section><div class="stats">' +
     stats
       .map(
@@ -140,12 +140,15 @@ function listPage() {
         actions =
           button('Edit', 'edit', item.id, 'quiet') + button('Remove', 'remove', item.id, 'quiet');
       if (page === 'devices') {
-        detail =
-          item.account +
-          ' · ' +
-          p.groups.find((g) => g.id === item.group).name +
-          ' · ' +
-          item.serial;
+        detail = [
+          state.platforms[item.platform || 'windows'].name,
+          state.environments[item.environment || 'local'],
+          p.groups.find((g) => g.id === item.group).name,
+          item.account,
+          item.serial,
+        ]
+          .filter(Boolean)
+          .join(' · ');
         actions =
           pill(
             item.enabled ? 'Access enabled in policy' : 'Access suspended in policy',
@@ -176,7 +179,7 @@ function dns() {
       '</div>',
   );
 }
-function deployment(key, name, detail, on) {
+function deployment(key, name, detail, on, extra = '') {
   const last = state.deployments.find((d) => d.target === key);
   const status = last
     ? 'Last accepted revision ' + last.rev + ' · ' + new Date(last.at).toLocaleString()
@@ -187,10 +190,44 @@ function deployment(key, name, detail, on) {
   return row(
     name,
     detail + ' · ' + status,
-    '<a download href="' +
+    extra +
+      '<a download href="' +
       esc(exported) +
       '">Export</a>' +
       (on ? button('Publish', 'publish', key) : pill('Setup required', true)),
+  );
+}
+function deviceDeployment(device) {
+  const spec = state.platforms[device.platform || 'windows'];
+  const base = '/api/devices/' + esc(device.id);
+  const guide = '<a download href="' + base + '/enrollment">Enrollment guide</a>';
+  if (spec.profile === 'kiosk') {
+    return deployment(
+      'windows/' + device.id,
+      device.name,
+      'Windows work profile',
+      state.services.windows.includes(device.id),
+      guide,
+    );
+  }
+  const hasBrowser = spec.profile === 'chrome' && device.sites.length > 0;
+  let links = guide;
+  if (hasBrowser || spec.profile === 'compose') {
+    links +=
+      '<a download href="' +
+      base +
+      '/profile">' +
+      (hasBrowser ? 'Chrome policy' : 'Docker Compose') +
+      '</a>';
+  }
+  return row(
+    device.name,
+    spec.name +
+      ' · ' +
+      state.environments[device.environment] +
+      ' · ' +
+      (hasBrowser ? 'Managed browser and private access' : 'Private access'),
+    links,
   );
 }
 function deploy() {
@@ -202,14 +239,7 @@ function deploy() {
         deployment('dns', 'DNS filtering', 'AdGuard custom rules', state.services.dns) +
         state.policy.devices
           .filter((d) => d.enabled)
-          .map((d) =>
-            deployment(
-              'windows/' + d.id,
-              d.name,
-              'Windows work profile',
-              state.services.windows.includes(d.id),
-            ),
-          )
+          .map(deviceDeployment)
           .join('') +
         '</div>',
     ) +
@@ -310,6 +340,45 @@ const lines = (v) =>
     .split(/[\n,]+/)
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+function options(entries, selected) {
+  return entries
+    .map(
+      ([id, label]) =>
+        '<option value="' +
+        esc(id) +
+        '"' +
+        (id === selected ? ' selected' : '') +
+        '>' +
+        esc(label) +
+        '</option>',
+    )
+    .join('');
+}
+function platformFields(platform, current) {
+  const spec = state.platforms[platform];
+  let fields =
+    '<label>Hosting environment<select name="environment">' +
+    options(
+      spec.hosts.map((id) => [id, state.environments[id]]),
+      current.environment || 'local',
+    ) +
+    '</select></label>';
+  if (spec.profile === 'kiosk') {
+    fields +=
+      field('serial', 'BIOS serial number', current.serial) +
+      field('account', 'Employee Entra sign-in', current.account, 'type="email"') +
+      area('sites', 'Approved HTTPS hosts, home page first', (current.sites || []).join('\n'));
+  }
+  if (spec.profile === 'chrome') {
+    fields += area(
+      'sites',
+      'Approved Chrome hosts (optional, one per line)',
+      (current.sites || []).join('\n'),
+      false,
+    );
+  }
+  return fields;
+}
 async function save(next, revision) {
   await api('policy', 'PUT', { revision, policy: next });
   await refresh();
@@ -359,13 +428,14 @@ function edit(id) {
         .join('');
   if (type === 'devices')
     fields +=
-      field('serial', 'BIOS serial number', current.serial, 'placeholder="Company laptop serial"') +
-      field(
-        'account',
-        'Employee Entra sign-in',
-        current.account,
-        'type="email" placeholder="employee@company.example"',
+      '<label>Platform<select name="platform">' +
+      options(
+        Object.entries(state.platforms).map(([id, spec]) => [id, spec.name]),
+        current.platform || 'windows',
       ) +
+      '</select></label><div id="platformFields">' +
+      platformFields(current.platform || 'windows', current) +
+      '</div>' +
       '<label>Access group<select name="group">' +
       state.policy.groups
         .map(
@@ -380,7 +450,6 @@ function edit(id) {
         )
         .join('') +
       '</select></label>' +
-      area('sites', 'Approved HTTPS hosts, home page first', (current.sites || []).join('\n')) +
       '<label class="check"><input type="checkbox" name="enabled" ' +
       (current.enabled !== false ? 'checked' : '') +
       '>Enable private access grants</label>';
@@ -393,19 +462,29 @@ function edit(id) {
         port: Number(data.get('port')),
       });
     if (type === 'groups') item.resources = data.getAll('resources');
-    if (type === 'devices')
+    if (type === 'devices') {
       Object.assign(item, {
-        serial: data.get('serial').trim().toUpperCase(),
-        account: data.get('account').trim(),
+        platform: data.get('platform'),
+        environment: data.get('environment'),
         group: data.get('group'),
         enabled: data.has('enabled'),
-        sites: lines(data.get('sites')),
       });
+      if (data.has('sites')) item.sites = lines(data.get('sites'));
+      if (item.platform === 'windows') {
+        item.serial = data.get('serial').trim().toUpperCase();
+        item.account = data.get('account').trim();
+      }
+    }
     const next = structuredClone(state.policy);
     if (previous) next[type][next[type].findIndex((r) => r.id === id)] = item;
     else next[type].push(item);
     await save(next, revision);
   });
+  if (type === 'devices') {
+    $('form').elements.platform.onchange = (e) => {
+      $('platformFields').innerHTML = platformFields(e.target.value, current);
+    };
+  }
 }
 function editDns() {
   const rev = state.revision;

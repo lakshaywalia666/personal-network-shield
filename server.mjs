@@ -7,7 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFileSync } from 'node:child_process';
 import { blank, validate, accessPolicy, dnsRules } from './policy.mjs';
 import { configured, publish } from './integrations.mjs';
-import { deviceScript, intuneTargets, sendWindows } from './windows.mjs';
+import { intuneTargets, sendWindows } from './windows.mjs';
+import { platforms, environments } from './platforms.mjs';
+import { deviceExport, enrollmentGuide } from './device-exports.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = resolve(process.env.SHIELD_STATE_DIR || join(root, '.state'));
@@ -132,6 +134,8 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/state' && req.method === 'GET')
       return send(200, {
         ...state,
+        platforms,
+        environments,
         events: db.prepare('SELECT * FROM event ORDER BY id DESC LIMIT 100').all(),
         services: {
           access: configured('access'),
@@ -165,10 +169,12 @@ const server = http.createServer(async (req, res) => {
       }
       return send(200, read());
     }
-    const profile = path.match(/^\/api\/devices\/([a-z][a-z0-9-]*)\/profile$/);
+    const profile = path.match(/^\/api\/devices\/([a-z][a-z0-9-]*)\/(profile|enrollment)$/);
     if (profile && req.method === 'GET') {
-      res.setHeader('Content-Disposition', 'attachment; filename="shield-' + profile[1] + '.ps1"');
-      return send(200, deviceScript(state.policy, profile[1]), 'text/plain');
+      const generate = profile[2] === 'enrollment' ? enrollmentGuide : deviceExport;
+      const file = generate(state.policy, profile[1], process.env.HEADSCALE_URL);
+      res.setHeader('Content-Disposition', 'attachment; filename="' + file.name + '"');
+      return send(200, file.text, 'text/plain');
     }
     if (req.method === 'GET' && path === '/api/export/access')
       return send(200, accessPolicy(state.policy));
