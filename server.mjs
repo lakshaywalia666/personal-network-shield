@@ -1,10 +1,10 @@
 import http from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { execFileSync } from 'node:child_process';
+import { ensurePrivateDirectory } from './private-dir.mjs';
 import { blank, validate, accessPolicy, dnsRules } from './policy.mjs';
 import { configured, publish } from './integrations.mjs';
 import { intuneTargets, sendWindows } from './windows.mjs';
@@ -13,27 +13,7 @@ import { deviceExport, enrollmentGuide } from './device-exports.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = resolve(process.env.SHIELD_STATE_DIR || join(root, '.state'));
-const created = mkdirSync(dir, { recursive: true, mode: 0o700 });
-if (created && process.platform === 'win32') {
-  const identity = execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  const sid = identity.match(/S-1-\d+(?:-\d+)+/i)?.[0];
-  if (!sid) throw new Error('Could not determine the admin workstation identity');
-  execFileSync(
-    'icacls.exe',
-    [
-      dir,
-      '/inheritance:r',
-      '/grant:r',
-      '*' + sid + ':(OI)(CI)F',
-      '*S-1-5-18:(OI)(CI)F',
-      '*S-1-5-32-544:(OI)(CI)F',
-    ],
-    { windowsHide: true },
-  );
-}
+ensurePrivateDirectory(dir);
 const db = new DatabaseSync(join(dir, 'shield.sqlite'));
 db.exec(
   'PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY, rev INTEGER, body TEXT); CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, at TEXT, message TEXT); CREATE TABLE IF NOT EXISTS login(code TEXT PRIMARY KEY, expires INTEGER); CREATE TABLE IF NOT EXISTS deployment(target TEXT PRIMARY KEY, rev INTEGER, at TEXT)',
@@ -210,10 +190,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.requestTimeout = 15000;
-server.listen(port, '127.0.0.1', () =>
+server.listen(port, '127.0.0.1', () => {
+  if (process.argv[2] === 'start') {
+    console.log('Shield is listening on ' + origin + '\nRun shield login in another terminal to sign in.');
+    return;
+  }
   console.log(
     'Personal Network Shield\nOpen this one-time admin link within five minutes:\n' +
       loginLink() +
       '\nGenerate another with: node server.mjs login',
-  ),
-);
+  );
+});

@@ -1,8 +1,29 @@
 {
   "name": "personal-network-shield",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "shield": "./cli.mjs"
+  },
+  "files": [
+    "cli.mjs",
+    "server.mjs",
+    "private-dir.mjs",
+    "policy.mjs",
+    "platforms.mjs",
+    "windows.mjs",
+    "integrations.mjs",
+    "device-exports.mjs",
+    "dashboard/app.js",
+    "dashboard/index.html",
+    "dashboard/style.css",
+    "network/control.compose.yaml",
+    "network/deny-all.json",
+    "network/headscale.example.yaml",
+    "network/resolver.compose.yaml",
+    ".env.example"
+  ],
   "engines": {
     "node": ">=24"
   },

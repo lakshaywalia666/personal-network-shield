@@ -8,7 +8,7 @@ function enabledDevice(policy, id) {
   return device;
 }
 
-function controllerOrigin(value) {
+export function controllerOrigin(value) {
   if (!value) return 'https://control.company.example';
   const url = new URL(value);
   if (
@@ -153,6 +153,10 @@ export function enrollmentGuide(policy, id, controller) {
           '" --auth-key="file:KEY_FILE" --hostname=' +
           id +
           ' --accept-dns=true',
+        '',
+        'With the Shield CLI installed on the endpoint, the equivalent command is:',
+        '',
+        '    shield enroll --controller "' + url + '" --device ' + id + ' --key-file "KEY_FILE"',
         '',
         'Remove the spent key file and run tailscale status to verify the connection.',
       );

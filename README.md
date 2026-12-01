@@ -2,7 +2,37 @@
 
 A private administrator console for company devices and workloads. Assign access groups, publish private resource grants and maintain organization DNS block rules across physical machines, virtual machines and AWS EC2. Headscale supplies the private network, AdGuard Home supplies DNS filtering, and the dashboard generates the appropriate enrollment and management files for each platform.
 
-## Open the dashboard
+## Install the CLI on company infrastructure
+
+Install Node.js 24 or newer with npm on the administrator's Windows, macOS or Linux host. A company can use a physical machine, a VM or an EC2 instance. If you have read access to the private repository, authenticate GitHub CLI and download the versioned installation archive.
+
+```sh
+gh release download v0.2.0 --repo lakshaywalia666/personal-network-shield --pattern "personal-network-shield-0.2.0.tgz" --pattern "SHA256SUMS"
+npm install --global --ignore-scripts ./personal-network-shield-0.2.0.tgz
+shield --version
+shield init
+shield start
+```
+
+Before installing, compare the archive's SHA-256 with the release checksum. Use `Get-FileHash ./personal-network-shield-0.2.0.tgz` in PowerShell, `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. IT can distribute the verified archive through its internal software repository. Recipients can run the npm command against that file without a GitHub account. The package has zero third-party runtime dependencies and runs under the OS account hosting the instance.
+
+In a second terminal on that host, run `shield login` and open the resulting one-time link. For a remote host, use the loopback port forward described below. `shield start` runs in the foreground and can be supervised by the company's service manager. Use the same OS account, port and instance directory for login and startup. In PowerShell environments that restrict npm's generated PowerShell shims, use `npm.cmd` and `shield.cmd`.
+
+`shield init` prints the instance directory and copies the integration settings template, deployment guide and network Compose templates there. Configure that instance's `.env` and restart the console after changes. Each company supplies its own controller, DNS service and optional Intune tenant. Running init again preserves edited files. The default instance lives under the account's local application data on Windows, Application Support on macOS or XDG data home on Linux. To select a dedicated absolute path, set `SHIELD_HOME` before running CLI commands. Use distinct `SHIELD_PORT` values for instances on one host.
+
+For upgrades, stop the console, back up the instance directory and install the next approved archive under the same account. To roll back, stop the console, restore the matching backup and reinstall the previous archive. To remove the CLI, run `npm uninstall --global personal-network-shield`. The company retains its instance directory. Existing source installations can continue to use their original launcher. To adopt the CLI with existing data, stop the source instance, set `SHIELD_STATE_DIR` in the new instance's `.env` to the absolute path of its existing `.state` directory, and transfer the integration settings before starting the CLI.
+
+### Enroll an employee device or server from the terminal
+
+Install the CLI package and the Tailscale client on the authorized endpoint. In the dashboard create a device, assign its group, publish private access and download its enrollment guide. On the controller generate a short-lived single-use key for the exact device tag. Deliver the key through your company secret channel and store it in an administrator-readable file on the endpoint. With the Tailscale service running, execute the following with sufficient permission to configure the client.
+
+```sh
+shield enroll --controller https://control.company.example --device ops-laptop --key-file ./enrollment.key
+```
+
+Use your company's HTTPS controller and the device ID from its guide. The key binds the device to its assigned tag. The command passes only the key file's path to the client. After enrollment, remove the spent file, confirm the identity in Headscale and test an allowed and denied resource. Mobile devices use their platform enrollment guide and Docker workloads use their exported Compose file.
+
+## Open the dashboard from a source checkout
 
 Install Node.js 24 or later. On the IT administrator's computer, run `Start-Shield.cmd` from the project folder or run the command below. Open the one-time sign-in link printed in that terminal. For a fresh link while the service is running, use `node server.mjs login` in the same folder and environment.
 
