@@ -1,0 +1,69 @@
+# Personal Network Shield
+
+A local administrator console for company-owned Windows laptops. Set the employee's work websites, assign a device to an access group, publish private resource grants, and maintain organization DNS block rules. The dashboard, policy compiler, Windows profile generator and service integrations live in this repository. Headscale supplies the private network, AdGuard Home supplies DNS filtering, and Microsoft Intune delivers the Windows controls.
+
+## Open the dashboard
+
+Install Node.js 24 or later. On the IT administrator's computer, run `Start-Shield.cmd` from the project folder or run the command below. Open the one-time sign-in link printed in that terminal. For a fresh link while the service is running, use `node server.mjs login` in the same folder and environment.
+
+```sh
+node --env-file-if-exists=.env server.mjs
+```
+
+The console binds to `127.0.0.1:4387`. The one-time link expires after five minutes. Browser sessions expire after eight hours or on server restart. Use an admin-only computer and restrict the project folder and any credential files to IT. Anyone who can execute code as that OS user can administer this local console. Keep its port on loopback. SQLite stores policy revisions, service publication records and the local change log in `.state/`. Back up this directory with the console stopped. The latest 100 events appear in the UI.
+
+1. Under **Private resources**, add the name, hostname and TCP port of a work service. Under **Access groups**, grant that resource to a group.
+2. Under **Device profiles**, create an entry using the company laptop's BIOS serial, employee's Entra sign-in, and group. Enter exact work hostnames, one per line. The first is the kiosk home page. Include the work application's required sign-in hosts. The generated kiosk permits HTTPS on port 443.
+3. Under **DNS filtering**, enter any additional advertising or tracking domains to block. Enable a maintained DNS filter subscription on the resolver for general ad blocking.
+4. Review **Deployments**. Export files locally or publish to individually configured services. Saving a policy changes the database. Publishing sends one revision to one service and reads the result back. Check enforcement separately on the laptop. A partial or timed-out publish can be retried with the desired revision.
+
+## Private access and DNS
+
+Use dedicated pilot services. Publishing replaces the complete Headscale grant policy and owns the AdGuard custom-rule list. Retain backups before adoption. AdGuard subscriptions are configured separately. Private grants authorize an enrolled **device tag** to contact a **resource tag** on a TCP port. Require employee SSO and MFA at the work application to identify the person. A device profile in the dashboard is inventory until IT enrolls and tags the corresponding machine. The resource hostname is for inventory and routing setup. Enforcement uses its assigned tag.
+
+### Start the control server
+
+Use a Linux host with Docker Compose, public DNS for the controller, and reachable TCP 80/443 and UDP 3478. Make a local copy of `network/headscale.example.yaml` called `network/headscale.yaml`. Change the two control-server hostname fields and the private MagicDNS base domain. Use distinct public control and private DNS suffixes. From `network/`, initialize **a new database only** with an explicit denial before admitting peers.
+
+```sh
+docker compose -f control.compose.yaml run --rm headscale --force policy set -f /etc/headscale/deny-all.json --bypass-grpc-and-access-database-directly
+docker compose -f control.compose.yaml up -d
+docker compose -f control.compose.yaml exec headscale headscale policy get
+docker compose -f control.compose.yaml exec headscale headscale apikeys create --expiration 24h
+```
+
+Store that API key in the admin computer's private `.env` using `.env.example` as the template. Set `HEADSCALE_URL` to the controller HTTPS origin. Restart the dashboard, then publish **Private access**. Rotate the key when it expires. The template uses one self-hosted relay. Back up the control volume including the database, keys and TLS cache. [Headscale configuration](https://github.com/juanfont/headscale/blob/v0.29.8/config-example.yaml) · [Access grants](https://github.com/juanfont/headscale/blob/v0.29.8/docs/ref/policy.md)
+
+### Enroll the machines
+
+In Headscale, create a separate short-lived, single-use auth key tagged for each machine. Run the Tailscale client on that machine with your controller as its login server. For example, after publishing a device with the ID `ops-laptop`, use the following on the controller.
+
+```sh
+docker compose -f control.compose.yaml exec headscale headscale preauthkeys create --tags tag:device-ops-laptop
+```
+
+Use `tag:shield-dns` on the resolver. On each work application host use `tag:app-<resource-id>`. Restrict its work service to the private interface or use an internal firewall so the public internet cannot reach it by another path. Configure the work hostname to resolve to that service's overlay address, and give the site a trusted HTTPS certificate. Keep tags exclusive to the intended hosts. For decommissioning, suspend the device, publish access, and expire or delete its enrollment in Headscale before reusing its ID. [Node registration](https://github.com/juanfont/headscale/blob/v0.29.8/docs/ref/registration.md)
+
+### Start the resolver
+
+On the enrolled Linux resolver host, run `tailscale set --accept-dns=false` to keep its upstream independent. Set `RESOLVER_IP` to its overlay IPv4 address and start `docker compose -f resolver.compose.yaml up -d`. Visit port 3000 locally or through an authenticated SSH forward. In the first-run wizard, use port **3000** for the web UI, bind both services to all interfaces **inside the container**, and choose an admin password. Compose publishes the wizard and administration API on host loopback and DNS on the overlay address. Configure an upstream resolver, enable protection and the AdGuard DNS filter, and confirm the subscription has loaded. Keep the DNS query log retention appropriate for employee devices. [AdGuard Home configuration](https://github.com/AdguardTeam/AdGuardHome/wiki/Configuration)
+
+Reach the resolver API from the admin computer over a private HTTPS endpoint or an SSH forward to `127.0.0.1`. Set `ADGUARD_URL`, `ADGUARD_USER` and `ADGUARD_PASSWORD` on the admin computer and restart the dashboard. Publish DNS rules. Verify both UDP and TCP queries from an enrolled pilot laptop. In the controller config, put the resolver IP under `dns.nameservers.global`, enable `dns.override_local_dns` and restart Headscale. Configure the managed Windows client to accept organization DNS. DNS filtering covers requests sent through that resolver. Ads and legitimate content served from the same hostname can require browser-level content filtering.
+
+## Windows work-only pilot
+
+Use a company-owned, supported Windows 11 Pro, Enterprise or Education laptop with Microsoft Edge, Intune enrollment, a standard employee account and separate IT recovery credentials. This profile supports browser-based jobs. Desktop applications require a separately designed multi-app Assigned Access or App Control policy.
+
+1. Register the device with Windows Autopilot and assign a user-driven Entra join profile with **Standard user**. Enroll before handoff. Restrict who can sign in locally to the intended worker and IT recovery administrators. Check actual local Administrators membership. Store BitLocker recovery keys in the tenant, require Secure Boot, and manage firmware boot settings using the hardware vendor's supported controls. Use a separate IT account with Windows LAPS and confirm recovery access before assigning the kiosk.
+2. Install the Tailscale client as a managed application, enroll the laptop with its unique device tag, and configure Windows client policies for unattended mode, always-on connection and organization DNS. Set `UnattendedMode=always`, `AlwaysOn.Enabled=true`, `AlwaysOn.OverrideWithReason=false`, and `UseTailscaleDNSSettings=always` using the client's supported management templates. Restrict the login server to the organization. Verify the actual client policy before handoff. [Tailscale system policies](https://tailscale.com/docs/features/tailscale-system-policies)
+3. Export the device's PowerShell profile from **Deployments** and review it. Assign it as an Intune Windows platform script to a group containing just that pilot device. Use **SYSTEM**, a **64-bit PowerShell host** and the appropriate signature policy. The script checks the BIOS serial before writing settings. It assigns the named user an Edge single-app kiosk and applies mandatory machine-wide Edge policies including an exact-host allowlist and download restrictions. Make this profile the sole owner of those Edge keys on the pilot computer. IT can remove the Assigned Access configuration and restore its prior Edge settings through its management channel.
+4. To publish updates from the dashboard, create a dedicated Intune platform script named `Shield / <device-id>`, assigned to that single-device group, configured as SYSTEM, 64-bit, with signature enforcement off for the unsigned pilot. Map its GUID in `INTUNE_SCRIPT_IDS`. Configure `INTUNE_TENANT`, `INTUNE_CLIENT` and `INTUNE_SECRET` for a tenant-approved Graph application with the `DeviceManagementScripts.ReadWrite.All` application permission. Keep the credential on the admin computer and restrict the service principal and its lifetime. The publisher updates only mapped scripts and verifies the returned content. For signed-script environments, export, sign and deploy through your existing process. Graph's beta platform-script contract can change. [Platform scripts](https://learn.microsoft.com/en-us/intune/device-management/tools/run-powershell-scripts-windows) · [Graph script resource](https://learn.microsoft.com/en-us/graph/api/resources/intune-devices-devicemanagementscript?view=graph-rest-beta)
+5. Before handoff, check Intune's per-device script result, sign in as the worker, and repeat the tests on office Wi-Fi, a home hotspot, and offline. Verify the approved app loads, an unapproved site and ungranted resource fail, only approved accounts can use the SaaS tenant, downloads and local app launches are restricted, and sign-out returns to an authorized sign-in screen. Verify document upload/open dialogs, captive portal behavior, OS updates, support access, suspension during an existing connection, and the policy after reboot. Configure Edge keyboard-shortcut policy and application-side tenant restrictions as required by the app. [Assigned Access](https://learn.microsoft.com/en-us/windows/configuration/assigned-access/configuration-file) · [Edge kiosk controls](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-configure-kiosk-mode)
+
+Cached OS restrictions continue away from the office. Remote changes require the device or service to reconnect. A physical holder can power off, erase or replace hardware. Autopilot registration, disk encryption, and denying corporate access to an unenrolled device address different parts of that risk. Test reset and re-enrollment on a spare device. IT-initiated **Autopilot Reset** preserves the Entra and Intune connections on supported devices. A full reimage follows the registered device's online setup and enrollment flow. Publish revocation to Headscale and revoke work-app sessions when offboarding. [Autopilot Reset](https://learn.microsoft.com/en-us/windows/deployment/windows-autopilot/windows-autopilot-reset) · [Autopilot FAQ](https://learn.microsoft.com/en-us/autopilot/faq)
+
+## Verification and scope
+
+Run `node --test test/*.test.mjs`. Tests cover deny-by-default policy compilation, device separation, input validation, dashboard sign-in, cross-origin write rejection, edit conflicts, persistence and publisher readback. The pilot also used real Headscale 0.29.8 and AdGuard Home 1.0.0 to check policy updates, revocation, and blocked and allowed DNS responses on loopback.
+
+The current dashboard is a single-administrator pilot. It has device and resource records, group grants, domain blocking, Windows work profiles, service publication and a local audit log. Production rollouts still need tenant and hardware validation. Fleet telemetry, multiple administrator roles, identity-provider group synchronization, device posture attestation, high availability, browser cosmetic filtering and full Twingate feature parity remain outside this implementation. Twingate's public architecture informed the resource-access model. [Twingate architecture](https://www.twingate.com/docs/how-twingate-works)

@@ -1,0 +1,10 @@
+.pilot/
+.state/
+.env
+.env.*
+!.env.example
+network/headscale.yaml
+*.sqlite*
+*.pem
+*.key
+node_modules/

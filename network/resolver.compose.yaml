@@ -1,0 +1,15 @@
+name: shield-resolver
+services:
+  resolver:
+    image: adguard/adguardhome:v1.0.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000/tcp"
+      - "${RESOLVER_IP:?Set the enrolled DNS node IPv4}:53:53/udp"
+      - "${RESOLVER_IP:?Set the enrolled DNS node IPv4}:53:53/tcp"
+    volumes:
+      - dns-conf:/opt/adguardhome/conf
+      - dns-work:/opt/adguardhome/work
+volumes:
+  dns-conf:
+  dns-work:

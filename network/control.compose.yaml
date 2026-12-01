@@ -1,0 +1,19 @@
+name: shield-control
+services:
+  headscale:
+    image: ghcr.io/juanfont/headscale:0.29.8
+    command: serve
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/run/headscale
+    ports:
+      - "80:8080"
+      - "443:8443"
+      - "3478:3478/udp"
+    volumes:
+      - ./headscale.yaml:/etc/headscale/config.yaml:ro
+      - ./deny-all.json:/etc/headscale/deny-all.json:ro
+      - control-data:/var/lib/headscale
+volumes:
+  control-data:

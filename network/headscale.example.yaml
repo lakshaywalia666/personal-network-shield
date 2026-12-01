@@ -1,0 +1,49 @@
+# Copy to headscale.yaml and substitute your public control and private DNS names.
+server_url: https://control.company.example
+listen_addr: 0.0.0.0:8443
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+derp:
+  server:
+    enabled: true
+    region_id: 999
+    region_code: org
+    region_name: Organization relay
+    verify_clients: true
+    stun_listen_addr: 0.0.0.0:3478
+    private_key_path: /var/lib/headscale/derp_server_private.key
+    automatically_add_embedded_derp_region: true
+  urls: []
+  paths: []
+  auto_update_enabled: false
+  update_frequency: 3h
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+policy:
+  mode: database
+tls_letsencrypt_hostname: control.company.example
+tls_letsencrypt_cache_dir: /var/lib/headscale/cache
+tls_letsencrypt_challenge_type: HTTP-01
+tls_letsencrypt_listen: ":8080"
+dns:
+  magic_dns: true
+  base_domain: mesh.company.example
+  # Initially leave clients on their existing DNS until the resolver is enrolled and tested.
+  override_local_dns: false
+  nameservers:
+    global: []
+    split: {}
+unix_socket: /var/run/headscale/headscale.sock
+logtail:
+  enabled: false
+taildrop:
+  enabled: false
