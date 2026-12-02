@@ -12,6 +12,10 @@ const pages = {
   resources: ['Private resources', '⬡'],
   dns: ['DNS filtering', '≋'],
   deploy: ['Deployments', '⇧'],
+  health: ['Device health', '◇'],
+  revisions: ['Policy history', '↶'],
+  requests: ['Temporary access', '◷'],
+  updates: ['Signed updates', '⇪'],
   audit: ['Audit log', '≡'],
 };
 const singular = {
@@ -86,7 +90,7 @@ function eventList(n) {
   return (
     state.events
       .slice(0, n)
-      .map((e) => row(e.message, new Date(e.at).toLocaleString()))
+      .map((e) => row(e.message, new Date(e.at).toLocaleString() + ' · ' + e.actor))
       .join('') || empty('Changes will appear here when policies are saved or published.')
   );
 }
@@ -194,7 +198,7 @@ function deployment(key, name, detail, on, extra = '') {
       '<a download href="' +
       esc(exported) +
       '">Export</a>' +
-      (on ? button('Publish', 'publish', key) : pill('Setup required', true)),
+      (on ? (admin() ? button('Publish', 'publish', key) : '') : pill('Setup required', true)),
   );
 }
 function deviceDeployment(device) {
@@ -252,6 +256,9 @@ function deploy() {
   );
 }
 function render() {
+  $('actorName').textContent = state.actor.displayName;
+  $('actorRole').textContent = state.actor.role;
+  document.querySelector('.local').textContent = state.sso ? 'Company SSO' : 'Local console';
   $('nav').innerHTML = Object.entries(pages)
     .map(
       ([key, [name, symbol]]) =>
@@ -290,6 +297,14 @@ function render() {
     primary.textContent = 'Manage resources';
     primary.onclick = () => navigate('resources');
   } else primary.hidden = true;
+  if (!admin() && (singular[page] || page === 'dns')) primary.hidden = true;
+  if (enterpriseViews[page]) {
+    primary.hidden = false;
+    primary.textContent = 'Refresh';
+    primary.onclick = () => refresh().catch((e) => toast(e.message));
+    $('content').innerHTML = enterpriseViews[page]();
+    return;
+  }
   $('content').innerHTML =
     page === 'overview'
       ? overview()
@@ -300,6 +315,10 @@ function render() {
           : page === 'audit'
             ? panel('Change history', eventList(100))
             : listPage();
+  if (!admin())
+    $('content')
+      .querySelectorAll('[data-action="edit"],[data-action="remove"]')
+      .forEach((b) => b.remove());
 }
 function navigate(next) {
   if (!pages[next]) return;
@@ -522,7 +541,8 @@ function confirmPublish(id) {
       rev +
       ' to <strong>' +
       esc(id) +
-      '</strong>? This updates the policy on the configured service.</p>',
+      '</strong>? This updates the policy on the configured service.</p>' +
+      (id === 'dns' || id === 'access' ? scopePreview(id) : ''),
     async () => {
       await api('publish/' + id, 'POST', { revision: rev });
       await refresh();
@@ -550,9 +570,16 @@ $('form').onsubmit = async (e) => {
   }
 };
 $('cancel').onclick = $('close').onclick = () => $('dialog').close();
+$('secretDialog').addEventListener('close', () => {
+  $('tokenValue').value = '';
+});
 $('logout').onclick = async () => {
   try {
-    await api('logout', 'POST', {});
+    const loggedOut = await api('logout', 'POST', {});
+    if (loggedOut.sso) {
+      location.assign('/oauth2/sign_out');
+      return;
+    }
     login();
   } catch (e) {
     toast(e.message);

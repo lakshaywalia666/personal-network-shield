@@ -4,17 +4,19 @@ A private administrator console for company devices and workloads. Assign access
 
 ## Install the CLI on company infrastructure
 
+Version 0.3 includes company SSO with MFA and roles, device health and policy confirmation, policy preview and rollback, expiring resource access, and signed pilot-to-fleet updates. [Company controls setup](docs/company-controls.md)
+
 Install Node.js 24 or newer with npm on the administrator's Windows, macOS or Linux host. A company can use a physical machine, a VM or an EC2 instance. If you have read access to the private repository, authenticate GitHub CLI and download the versioned installation archive.
 
 ```sh
-gh release download v0.2.0 --repo lakshaywalia666/personal-network-shield --pattern "personal-network-shield-0.2.0.tgz" --pattern "SHA256SUMS"
-npm install --global --ignore-scripts ./personal-network-shield-0.2.0.tgz
+gh release download v0.3.0 --repo lakshaywalia666/personal-network-shield --pattern "personal-network-shield-0.3.0.tgz" --pattern "SHA256SUMS" --pattern "release-manifest.json" --pattern "shield-publisher.pub"
+npm install --global --ignore-scripts ./personal-network-shield-0.3.0.tgz
 shield --version
 shield init
 shield start
 ```
 
-Before installing, compare the archive's SHA-256 with the release checksum. Use `Get-FileHash ./personal-network-shield-0.2.0.tgz` in PowerShell, `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. IT can distribute the verified archive through its internal software repository. Recipients can run the npm command against that file without a GitHub account. The package has zero third-party runtime dependencies and runs under the OS account hosting the instance.
+Before installing, compare the archive's SHA-256 with the release checksum. Use `Get-FileHash ./personal-network-shield-0.3.0.tgz` in PowerShell, `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. IT can distribute the verified archive through its internal software repository. Recipients can run the npm command against that file without a GitHub account. The package has zero third-party runtime dependencies and runs under the OS account hosting the instance.
 
 In a second terminal on that host, run `shield login` and open the resulting one-time link. For a remote host, use the loopback port forward described below. `shield start` runs in the foreground and can be supervised by the company's service manager. Use the same OS account, port and instance directory for login and startup. In PowerShell environments that restrict npm's generated PowerShell shims, use `npm.cmd` and `shield.cmd`.
 
@@ -117,4 +119,4 @@ Cached OS restrictions continue away from the office. Remote changes require the
 
 Run `node --test test/*.test.mjs`. Tests cover deny-by-default policy compilation, device separation, input validation, dashboard sign-in, cross-origin write rejection, edit conflicts, persistence and publisher readback. The pilot also used real Headscale 0.29.8 and AdGuard Home 1.0.0 to check policy updates, revocation, and blocked and allowed DNS responses on loopback.
 
-The current dashboard is a single-administrator pilot. It has device and resource records, group grants, domain blocking, Windows work profiles, service publication and a local audit log. Production rollouts still need tenant and hardware validation. Fleet telemetry, multiple administrator roles, identity-provider group synchronization, device posture attestation, high availability, browser cosmetic filtering and full Twingate feature parity remain outside this implementation. Twingate's public architecture informed the resource-access model. [Twingate architecture](https://www.twingate.com/docs/how-twingate-works)
+Production deployment requires tenant and device validation. Device health is agent-reported. Provider group synchronization, high availability and browser cosmetic filtering remain outside this implementation. [Company controls](docs/company-controls.md) · [Twingate architecture](https://www.twingate.com/docs/how-twingate-works)

@@ -132,6 +132,9 @@ export function windowsProfile(p, id) {
   const d = validate(p).devices.find((row) => row.id === id);
   must(d && d.enabled, 'An enabled device is required');
   must(platformOf(d) === 'windows', 'Windows workstation profile required');
+  return buildWindowsProfile(d);
+}
+export function buildWindowsProfile(d) {
   const guid = '{028E9565-6519-44FB-AB4A-39DBBAF1B532}';
   const xml =
     '<?xml version="1.0" encoding="utf-8"?>\n' +

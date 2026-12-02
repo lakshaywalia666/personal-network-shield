@@ -1,6 +1,6 @@
 {
   "name": "personal-network-shield",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "bin": {
@@ -8,6 +8,13 @@
   },
   "files": [
     "cli.mjs",
+    "fleet-cli.mjs",
+    "operations.mjs",
+    "access-gateway.mjs",
+    "sso.mjs",
+    "endpoint.mjs",
+    "release-tools.mjs",
+    "docs/company-controls.md",
     "server.mjs",
     "private-dir.mjs",
     "policy.mjs",
@@ -16,6 +23,7 @@
     "integrations.mjs",
     "device-exports.mjs",
     "dashboard/app.js",
+    "dashboard/enterprise.js",
     "dashboard/index.html",
     "dashboard/style.css",
     "network/control.compose.yaml",

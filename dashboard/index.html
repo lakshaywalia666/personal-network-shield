@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#142832" />
     <title>Shield · Admin console</title>
     <link rel="stylesheet" href="/style.css" />
+    <script defer src="/enterprise.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -26,7 +27,7 @@
         <nav aria-label="Main navigation" id="nav"></nav>
         <footer>
           <span class="avatar">A</span>
-          <div>Administrator<small>Local workspace</small></div>
+          <div><span id="actorName">Administrator</span><small id="actorRole">Local workspace</small></div>
           <button id="logout" title="Sign out" aria-label="Sign out">↪</button>
         </footer>
       </aside>
@@ -61,6 +62,7 @@
         </div>
       </form>
     </dialog>
+    <dialog id="secretDialog"><h2>Device credential</h2><p>Copy once and deliver to this device through your company secret channel.</p><label>Token<input id="tokenValue" readonly></label><form method="dialog"><button>Done</button></form></dialog>
     <p role="status" id="toast" hidden></p>
   </body>
 </html>

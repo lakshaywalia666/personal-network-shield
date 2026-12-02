@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import { randomBytes, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -10,6 +11,9 @@ import { configured, publish } from './integrations.mjs';
 import { intuneTargets, sendWindows } from './windows.mjs';
 import { platforms, environments } from './platforms.mjs';
 import { deviceExport, enrollmentGuide } from './device-exports.mjs';
+import { createSso, mayWrite } from './sso.mjs';
+import { createOperations } from './operations.mjs';
+import { attachGateway } from './access-gateway.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = resolve(process.env.SHIELD_STATE_DIR || join(root, '.state'));
@@ -21,7 +25,10 @@ db.exec(
 db.prepare('INSERT OR IGNORE INTO policy VALUES(1,0,?)').run(JSON.stringify(blank()));
 const digest = (v) => createHash('sha256').update(v).digest('hex');
 const port = Number(process.env.SHIELD_PORT || 4387);
-const origin = 'http://127.0.0.1:' + port;
+const sso = createSso();
+if (process.env.SHIELD_PUBLIC_ORIGIN && !sso)
+  throw new Error('Company browser access requires OIDC configuration');
+const origin = sso?.origin || 'http://127.0.0.1:' + port;
 function loginLink() {
   const key = randomBytes(24).toString('base64url');
   db.prepare('DELETE FROM login WHERE expires < ?').run(Date.now());
@@ -29,7 +36,7 @@ function loginLink() {
   return origin + '/#login=' + key;
 }
 if (process.argv[2] === 'login') {
-  console.log(loginLink());
+  console.log(sso ? origin : loginLink());
   db.close();
   process.exit(0);
 }
@@ -38,8 +45,20 @@ const read = () => {
   const row = db.prepare('SELECT * FROM policy WHERE id=1').get();
   return { revision: row.rev, policy: JSON.parse(row.body) };
 };
-const audit = (msg) =>
-  db.prepare('INSERT INTO event(at,message) VALUES(?,?)').run(new Date().toISOString(), msg);
+if (
+  !db
+    .prepare('PRAGMA table_info(event)')
+    .all()
+    .some((col) => col.name === 'actor')
+) {
+  db.exec("ALTER TABLE event ADD COLUMN actor TEXT DEFAULT 'legacy'");
+}
+const audit = (msg, actor = 'local-admin') =>
+  db
+    .prepare('INSERT INTO event(at,message,actor) VALUES(?,?,?)')
+    .run(new Date().toISOString(), msg, actor);
+let recheckAccess = () => {};
+const ops = createOperations(db, { read, audit, onAccessChange: () => recheckAccess() });
 const err = (status, message) => Object.assign(new Error(message), { status });
 async function body(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json')
@@ -60,9 +79,31 @@ async function body(req) {
 const files = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/enterprise.js', ['enterprise.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
 ]);
 let publishing = false;
+async function agentApi(req, res, path) {
+  if (req.method !== 'POST' || req.headers.origin) throw err(403, 'Device client required');
+  const input = await body(req);
+  const device = ops.authenticate(req.headers.authorization, 'report');
+  if (path === '/api/agent/archive') {
+    const bytes = ops.fetchArchive(device, input.id);
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': bytes.length,
+    });
+    return res.end(bytes);
+  }
+  let result;
+  if (path === '/api/agent/check-in') result = ops.checkin(device, input);
+  else if (path === '/api/agent/result') {
+    ops.recordUpdate(device, input.id, input.ok);
+    result = { ok: true };
+  } else throw err(404, 'Unknown device endpoint');
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(result));
+}
 const server = http.createServer(async (req, res) => {
   const send = (status, value, type = 'application/json') => {
     res.statusCode = status;
@@ -77,8 +118,9 @@ const server = http.createServer(async (req, res) => {
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
   );
   try {
-    if (req.headers.host !== '127.0.0.1:' + port) throw err(403, 'Invalid host');
+    if (req.headers.host !== new URL(origin).host) throw err(403, 'Invalid host');
     const path = new URL(req.url, origin).pathname;
+    if (path.startsWith('/api/agent/')) return await agentApi(req, res, path);
     if (req.method === 'GET' && files.has(path)) {
       const [file, type] = files.get(path);
       return send(200, readFileSync(join(root, 'dashboard', file)), type);
@@ -86,6 +128,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.headers.origin !== origin)
       throw err(403, 'Invalid request origin');
     if (path === '/api/login' && req.method === 'POST') {
+      if (sso) throw err(403, 'Company SSO is required');
       const { key } = await body(req);
       if (
         typeof key !== 'string' ||
@@ -104,16 +147,25 @@ const server = http.createServer(async (req, res) => {
       return send(200, { ok: true });
     }
     const session = req.headers.cookie?.match(/(?:^|; )shield=([0-9a-f]{64})(?:;|$)/)?.[1];
-    if (!(sessions.get(session) > Date.now())) throw err(401, 'Sign in from the admin computer');
+    const actor = sso
+      ? await sso.authenticate(req.headers.authorization)
+      : { id: 'local-admin', displayName: 'Local administrator', role: 'admin' };
+    if (!sso && !(sessions.get(session) > Date.now()))
+      throw err(401, 'Sign in from the admin computer');
     if (path === '/api/logout' && req.method === 'POST') {
       sessions.delete(session);
       res.setHeader('Set-Cookie', 'shield=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
-      return send(200, { ok: true });
+      return send(200, { ok: true, sso: !!sso });
     }
+    if (req.method !== 'GET' && !mayWrite(actor.role, path, 'report'))
+      throw err(403, 'Your role cannot perform this action');
     const state = read();
     if (path === '/api/state' && req.method === 'GET')
       return send(200, {
         ...state,
+        actor,
+        sso: !!sso,
+        operations: ops.snapshot(),
         platforms,
         environments,
         events: db.prepare('SELECT * FROM event ORDER BY id DESC LIMIT 100').all(),
@@ -128,26 +180,41 @@ const server = http.createServer(async (req, res) => {
       const input = await body(req);
       validate(input.policy);
       if (publishing) throw err(409, 'A publish is in progress');
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const prev = read();
-        if (input.revision !== prev.revision)
-          throw err(409, 'Another edit was saved. Reload and retry.');
-        const changed = Object.keys(prev.policy).filter(
-          (k) => JSON.stringify(prev.policy[k]) !== JSON.stringify(input.policy[k]),
+      return send(200, ops.save(input.policy, input.revision, actor.id, 'Saved'));
+    }
+    if (
+      req.method === 'POST' &&
+      [
+        '/api/restore',
+        '/api/device-token',
+        '/api/requests',
+        '/api/decision',
+        '/api/rollouts',
+        '/api/rollout-stage',
+      ].includes(path)
+    ) {
+      const input = await body(req);
+      if (path === '/api/restore') {
+        if (publishing) throw err(409, 'A publish is in progress');
+        return send(
+          200,
+          ops.save(
+            ops.revision(input.from),
+            input.revision,
+            actor.id,
+            'Restored r' + input.from + ' as',
+          ),
         );
-        if (changed.length) {
-          db.prepare('UPDATE policy SET rev=rev+1,body=? WHERE id=1').run(
-            JSON.stringify(input.policy),
-          );
-          audit('Saved revision ' + (prev.revision + 1) + ' · ' + changed.join(', '));
-        }
-        db.exec('COMMIT');
-      } catch (e) {
-        db.exec('ROLLBACK');
-        throw e;
       }
-      return send(200, read());
+      if (path === '/api/device-token') {
+        if (!mayWrite(actor.role, path, input.scope)) throw err(403, 'Administrator required');
+        return send(200, ops.token(input.device, input.scope, actor.id));
+      }
+      if (path === '/api/requests') return send(200, ops.leaseRequest(input, actor.id));
+      if (path === '/api/decision') ops.leaseDecision(input.id, input.action, actor.id);
+      if (path === '/api/rollouts') return send(200, ops.campaign(input, actor.id));
+      if (path === '/api/rollout-stage') ops.transition(input.id, input.action, actor.id);
+      return send(200, { ok: true });
     }
     const profile = path.match(/^\/api\/devices\/([a-z][a-z0-9-]*)\/(profile|enrollment)$/);
     if (profile && req.method === 'GET') {
@@ -175,9 +242,10 @@ const server = http.createServer(async (req, res) => {
           snapshot.revision,
           new Date().toISOString(),
         );
-        audit('Published revision ' + snapshot.revision + ' to ' + target[1]);
+        audit('Published revision ' + snapshot.revision + ' to ' + target[1], actor.id);
+        db.prepare('INSERT OR IGNORE INTO publication VALUES(?,?)').run(target[1],snapshot.revision);
       } catch (e) {
-        audit('Publish unconfirmed · ' + target[1]);
+        audit('Publish unconfirmed · ' + target[1], actor.id);
         throw err(502, e.message);
       } finally {
         publishing = false;
@@ -190,9 +258,39 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.requestTimeout = 15000;
+if (process.env.SHIELD_ACCESS_CERT || process.env.SHIELD_ACCESS_KEY) {
+  const gateway = https.createServer(
+    {
+      cert: readFileSync(process.env.SHIELD_ACCESS_CERT),
+      key: readFileSync(process.env.SHIELD_ACCESS_KEY),
+      minVersion: 'TLSv1.2',
+    },
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        await agentApi(req, res, req.url);
+      } catch (e) {
+        res.writeHead(e.status || 400);
+        res.end('Device request failed');
+      }
+    },
+  );
+  gateway.requestTimeout = 15000;
+  recheckAccess = attachGateway(gateway, ops, audit);
+  gateway.listen(
+    Number(process.env.SHIELD_ACCESS_PORT || 4443),
+    process.env.SHIELD_ACCESS_BIND || '127.0.0.1',
+  );
+}
 server.listen(port, '127.0.0.1', () => {
+  if (sso) {
+    console.log('Company SSO console: ' + origin);
+    return;
+  }
   if (process.argv[2] === 'start') {
-    console.log('Shield is listening on ' + origin + '\nRun shield login in another terminal to sign in.');
+    console.log(
+      'Shield is listening on ' + origin + '\nRun shield login in another terminal to sign in.',
+    );
     return;
   }
   console.log(

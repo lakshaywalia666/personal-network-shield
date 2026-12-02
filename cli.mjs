@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { ensurePrivateDirectory } from './private-dir.mjs';
 import { controllerOrigin } from './device-exports.mjs';
+import { isFleetCommand, fleetCommand } from './fleet-cli.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const [command, ...args] = process.argv.slice(2);
@@ -25,6 +26,11 @@ const help = `Personal Network Shield
   shield enroll --controller HTTPS_ORIGIN --device POLICY_ID --key-file FILE
                      Join a company network using the installed Tailscale client
   shield --version   Show the installed version
+  shield check-in --console URL --token-file FILE
+  shield update --console URL --token-file FILE --public-key PEM [--prefix PATH]
+  shield connect --gateway HTTPS_ORIGIN --resource ID --token-file FILE --port LOCAL_PORT
+  shield release-keygen --private-key PEM --public-key PEM
+  shield release-sign --archive TGZ --private-key PEM --out MANIFEST
 
 Set SHIELD_HOME to an absolute instance directory to override the per-user default.`;
 
@@ -46,6 +52,7 @@ function instanceDir() {
 function initialize(home) {
   ensurePrivateDirectory(home);
   mkdirSync(join(home, 'network'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, 'docs'), { recursive: true, mode: 0o700 });
   const templates = [
     'control.compose.yaml',
     'deny-all.json',
@@ -55,6 +62,7 @@ function initialize(home) {
   for (const [source, target] of [
     ['.env.example', '.env'],
     ['README.md', 'README.md'],
+    ['docs/company-controls.md', 'docs/company-controls.md'],
     ...templates.map((name) => [join('network', name), join('network', name)]),
   ]) {
     try {
@@ -124,7 +132,9 @@ function enroll() {
 try {
   if (Number(process.versions.node.split('.')[0]) < 24)
     throw new Error('Install Node.js 24 or newer');
-  if (command === 'enroll') {
+  if (isFleetCommand(command)) {
+    await fleetCommand(command, args);
+  } else if (command === 'enroll') {
     enroll();
   } else {
     if (args.length) throw new Error('Unexpected arguments. Run shield --help');
